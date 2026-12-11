@@ -1,0 +1,34 @@
+"""Точка входа приложения."""
+from contextlib import asynccontextmanager
+from pathlib import Path
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from plotly.offline import get_plotlyjs
+from .api import router
+from .db import Base, engine
+
+ROOT = Path(__file__).parent
+
+
+@asynccontextmanager
+async def lifespan(app):
+    Base.metadata.create_all(engine)
+    yield
+
+
+app = FastAPI(title='Scoring Audit', version='1.0.0', lifespan=lifespan)
+app.include_router(router)
+app.mount('/static', StaticFiles(directory=ROOT/'static'), name='static')
+templates = Jinja2Templates(directory=ROOT/'templates')
+
+
+@app.get('/', response_class=HTMLResponse, include_in_schema=False)
+def home(request: Request):
+    return templates.TemplateResponse(request=request, name='index.html')
+
+
+@app.get('/plotly.js', include_in_schema=False)
+def plotly():
+    return Response(get_plotlyjs(), media_type='application/javascript', headers={'Cache-Control':'public, max-age=86400'})
