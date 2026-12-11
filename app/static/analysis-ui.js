@@ -1,0 +1,53 @@
+'use strict';
+// independent rendering helpers for audit results and administrative settings
+const metricMeaning = {
+    roc_auc: 'Способность ранжировать два класса; 0,5 — случайное ранжирование, 1 — идеальное.',
+    precision: 'Доля верных положительных прогнозов среди положительных прогнозов.',
+    recall: 'Доля выявленных положительных исходов среди фактических положительных исходов.',
+    f1: 'Гармоническое среднее precision и recall.',
+    tpr: 'Доля верных положительных прогнозов среди положительных исходов выбранной цели.',
+    fpr: 'Доля ложных положительных прогнозов среди отрицательных исходов выбранной цели.',
+    false_denial: 'Доля отказов среди заявок с известным погашением.',
+    false_approval: 'Доля одобрений среди заявок с известным дефолтом.',
+    dp_difference: 'Максимальная разница долей одобрения между допустимыми группами; 0 — равные доли.',
+    eo_difference: 'Максимум различий TPR и FPR групп; 0 — равные частоты ошибок.',
+    tpr_gap: 'Максимальная разница долей одобрения среди погасивших займ.',
+    fpr_gap: 'Максимальная разница долей одобрения среди допустивших дефолт.'
+};
+function metricControl(key, settings) {
+    const rules = {roc_auc:['min_auc','≥'],false_denial:['max_false_denial','≤'],false_approval:['max_false_approval','≤'],dp_difference:['max_dp','≤'],eo_difference:['max_eo','≤']};
+    const rule = rules[key];
+    return rule && settings[rule[0]] != null ? `${rule[1]} ${fmt(settings[rule[0]])}` : '—';
+}
+function profileTable(result) {
+    return table(['Направление','Риск по доступным данным','Критерии рассчитаны'], Object.entries(result.risk_profile || {}).map(([key, item]) => [esc(dimensions[key] || key), risk(item.risk), `${item.assessed}/${item.total}`]));
+}
+function numberField(name,label,value,min=0,max=1,step=.01) {
+    return field(name,label,value,'number',`required min="${min}" max="${max}" step="${step}"`);
+}
+const settingFields = [
+    ['threshold','Порог вероятности дефолта'],['max_dp','Максимум DP difference'],['max_eo','Максимум EO difference'],
+    ['min_auc','Минимум ROC-AUC'],['max_false_denial','Максимум ложных отказов'],['max_false_approval','Максимум ошибочных одобрений'],
+    ['max_drift','Максимум абсолютного дрейфа'],['max_psi','Максимум PSI',0,10],['min_group_size','Минимум решений в группе',2,10000,1]
+];
+async function settingsPage() {
+    if (!isAdmin()) return;
+    const defaults = await api('/settings');
+    $('content').innerHTML = head('Настройки проверок','Контрольные значения по умолчанию для новых аудитов') + `<form id="settings-form" class="panel"><div class="grid">${settingFields.map(([key,label,min,max,step])=>numberField(key,label,defaults[key],min,max,step)).join('')}${selectField('target','Целевое событие','<option value="repayment">Погашение</option><option value="default">Дефолт</option>')}${selectField('decision_source','Источник решений','<option value="threshold">По порогу</option><option value="recorded">Решения CSV</option>')}</div><p class="form-note">Изменения применяются к новым проверкам. Исторические результаты сохраняют исходные настройки.</p><button>Сохранить настройки</button></form>`;
+    const form = $('settings-form');
+    form.elements.namedItem('target').value = defaults.target;
+    form.elements.namedItem('decision_source').value = defaults.decision_source;
+    form.onsubmit = async event => {
+        event.preventDefault();
+        const data = Object.fromEntries(new FormData(form));
+        settingFields.forEach(([key]) => data[key] = Number(data[key]));
+        try { await api('/settings','PUT',data); notice('Настройки сохранены',true); }
+        catch (error) { notice(error.message); }
+    };
+}
+function drawShapDetails(explanation) {
+    if (!explanation.summary || !explanation.local) return;
+    plot('shap-summary', explanation.summary.map(item => ({type:'box', orientation:'h', x:item.values, name:item.feature, boxpoints:'all', jitter:.4, pointpos:0, marker:{size:3}})), 'Распределение знаковых вкладов SHAP (до 150 строк)', {margin:{l:165,r:20,t:50,b:50},showlegend:false,xaxis:{title:'log-odds дефолта'}});
+    const local = explanation.local;
+    plot('shap-local',[{type:'waterfall', x:['База',...local.contributions.map(x=>x.feature),'Прогноз'], y:[explanation.base_value,...local.contributions.map(x=>x.value),0], measure:['absolute',...local.contributions.map(()=> 'relative'),'total']}], `Локальное объяснение: ${local.external_key} · риск ${pct(local.score)}`, {margin:{l:65,r:20,t:50,b:100},yaxis:{title:'log-odds дефолта'}});
+}

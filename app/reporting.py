@@ -21,6 +21,19 @@ def figures(result: dict) -> list:
     if result['explanation']['available']:
         items = result['explanation']['importance']
         charts.append(go.Figure(go.Bar(x=[i['value'] for i in items], y=[i['feature'] for i in items], orientation='h')).update_layout(title='Среднее |SHAP|, log-odds дефолта'))
+        explanation = result['explanation']
+        if explanation.get('summary'):
+            summary = go.Figure()
+            for item in explanation['summary']:
+                summary.add_box(x=item['values'], name=item['feature'], orientation='h', boxpoints='all')
+            charts.append(summary.update_layout(title='Распределение знаковых вкладов SHAP', showlegend=False))
+        if explanation.get('local'):
+            local = explanation['local']
+            contributions = local['contributions']
+            charts.append(go.Figure(go.Waterfall(x=['База', *[i['feature'] for i in contributions], 'Прогноз'],
+                y=[explanation['base_value'], *[i['value'] for i in contributions], 0],
+                measure=['absolute', *['relative' for i in contributions], 'total'])).update_layout(
+                    title=f'Локальное объяснение: {local["external_key"]}', yaxis_title='log-odds дефолта'))
     return charts
 
 

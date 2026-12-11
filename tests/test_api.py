@@ -1,5 +1,7 @@
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event, select
+import os
+from uuid import uuid4
+from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.orm import sessionmaker
 import pytest
 from app.db import Base, get_db
@@ -13,10 +15,18 @@ PASSWORD = 'TestPassword2026!'
 
 @pytest.fixture
 def client(tmp_path):
-    engine = create_engine(f'sqlite:///{tmp_path}/test.db', connect_args={'check_same_thread':False})
-    @event.listens_for(engine, 'connect')
-    def fk(connection, _):
-        connection.execute('PRAGMA foreign_keys=ON')
+    postgres = os.getenv('TEST_DATABASE_URL')
+    if postgres:
+        schema = 'test_' + uuid4().hex
+        admin_engine = create_engine(postgres)
+        with admin_engine.begin() as conn:
+            conn.execute(text(f'CREATE SCHEMA {schema}'))
+        engine = create_engine(postgres, connect_args={'options': f'-csearch_path={schema}'})
+    else:
+        engine = create_engine(f'sqlite:///{tmp_path}/test.db', connect_args={'check_same_thread':False})
+        @event.listens_for(engine, 'connect')
+        def fk(connection, _):
+            connection.execute('PRAGMA foreign_keys=ON')
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     Base.metadata.create_all(engine)
     with factory() as db:
@@ -34,6 +44,10 @@ def client(tmp_path):
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+        if postgres:
+            with admin_engine.begin() as conn:
+                conn.execute(text(f'DROP SCHEMA {schema} CASCADE'))
+            admin_engine.dispose()
 
 
 def login(c, role):
@@ -125,3 +139,55 @@ def test_static_and_openapi(client):
     assert c.get('/static/style.css').status_code == 200
     assert c.get('/plotly.js').status_code == 200
     assert '/api/audits' in c.get('/openapi.json').json()['paths']
+
+
+def test_admin_defaults_and_explicit_override(client):
+    c,_ = client
+    assert login(c,'analyst').status_code == 200
+    defaults = c.get('/api/settings').json()
+    assert c.put('/api/settings',json={**defaults,'threshold':.4}).status_code == 403
+    assert login(c,'admin').status_code == 200
+    assert c.put('/api/settings',json={**defaults,'threshold':.4,'max_psi':.2}).status_code == 200
+    assert login(c,'analyst').status_code == 200
+    _,d = model_and_dataset(c)
+    audit = c.post('/api/audits',json={'title':'Defaults','dataset_id':d['id'],'min_group_size':2}).json()
+    assert audit['settings']['threshold'] == .4
+    assert audit['settings']['max_psi'] == .2
+    explicit = c.post('/api/audits',json={'title':'Override','dataset_id':d['id'],'threshold':.8}).json()
+    assert explicit['settings']['threshold'] == .8
+
+
+def test_failed_audit_is_persisted_and_report_blocked(client):
+    c,factory = client
+    login(c,'analyst')
+    _,d = model_and_dataset(c)
+    response = c.post('/api/audits',json={'title':'Bad group','dataset_id':d['id'],'groups':['Missing']})
+    assert response.status_code == 201
+    audit = response.json()
+    assert audit['status'] == 'failed' and audit['finished_at']
+    assert 'отсутствующие группы' in audit['result']['error']
+    assert c.get(f'/api/audits/{audit["id"]}').json()['status'] == 'failed'
+    assert c.post(f'/api/audits/{audit["id"]}/reports',json={'title':'Bad'}).status_code == 409
+    assert c.post('/api/audits',json={'title':'Invalid base','dataset_id':d['id'],'baseline_id':audit['id']}).status_code == 422
+    with factory() as db:
+        assert 'run_failed' in [item.action for item in db.scalars(select(ActionLog)).all()]
+
+
+def test_crud_and_report_snapshot(client):
+    c,_ = client
+    login(c,'admin')
+    model,dataset = model_and_dataset(c)
+    mid,did = model['id'],dataset['id']
+    assert c.patch(f'/api/models/{mid}',json={'description':'Updated'}).json()['description'] == 'Updated'
+    assert c.patch(f'/api/datasets/{did}',json={'title':'Renamed.csv'}).json()['filename'] == 'Renamed.csv'
+    audit = c.post('/api/audits',json={'title':'CRUD','dataset_id':did,'min_group_size':2}).json()
+    aid = audit['id']
+    report = c.post(f'/api/audits/{aid}/reports',json={'title':'Initial'}).json()
+    rid = report['id']
+    assert c.patch(f'/api/reports/{rid}',json={'title':'Updated report'}).status_code == 200
+    assert 'Updated report' in c.get(f'/api/reports/{rid}/download').text
+    assert c.delete(f'/api/reports/{rid}').status_code == 200
+    assert c.get(f'/api/reports/{rid}').status_code == 404
+    assert c.delete(f'/api/audits/{aid}').status_code == 200
+    assert c.delete(f'/api/datasets/{did}').status_code == 200
+    assert c.delete(f'/api/models/{mid}').status_code == 200

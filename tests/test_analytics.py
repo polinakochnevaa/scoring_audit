@@ -65,3 +65,53 @@ def test_explanation_rejects_mismatched_model():
     result = analyze(rows, config(), demo_artifact(2))
     assert not result['explanation']['available']
     assert 'не совпадают' in result['explanation']['reason']
+
+
+def test_risk_and_completeness_are_independent():
+    rows = parse_csv(b'external_key,score,actual_default,group_label\na,.1,0,A\nb,.9,1,A\nc,.1,0,B\nd,.9,1,B\n')
+    result = analyze(rows, config())
+    assert result['risk'] == 'low'
+    assert result['completeness'] == 'partial'
+    assert result['risk_profile']['errors']['risk'] == 'low'
+    assert result['risk_profile']['fairness']['risk'] == 'low'
+    assert result['risk_profile']['stability']['risk'] == 'insufficient'
+    assert result['risk_profile']['explainability']['risk'] == 'insufficient'
+
+
+def test_comparison_group_mismatch_and_psi():
+    raw = b'external_key,score,actual_default,group_label\na,.1,0,A\nb,.9,1,A\nc,.1,0,B\nd,.9,1,B\n'
+    old = analyze(parse_csv(raw), config())
+    new = analyze(parse_csv(raw.replace(b',A',b',C').replace(b',B',b',D')), config(), baseline=old)
+    assert new['comparison_warnings']
+    assert new['stability']['dp_difference']['delta'] is None
+    assert new['stability']['false_denial']['delta'] == 0
+    assert new['stability']['psi']['current'] == 0
+
+
+def test_psi_nonzero_for_distribution_shift():
+    from app.analytics.stability import population_stability_index
+    assert population_stability_index([100,0],[0,100]) > 1
+    assert population_stability_index([10,20],[10,20]) == 0
+
+
+def test_shap_local_reconstructs_prediction():
+    from scipy.special import expit
+    result = analyze(parse_csv(demo_frame(1, 50).to_csv(index=False).encode()), config(), demo_artifact(1))
+    explanation = result['explanation']
+    assert explanation['available']
+    reconstructed = expit(explanation['base_value'] + sum(x['value'] for x in explanation['local']['contributions']))
+    assert reconstructed == pytest.approx(explanation['local']['score'], abs=1e-6)
+    assert all(len(x['values']) == 50 for x in explanation['summary'])
+
+
+def test_fairlearn_integration_if_installed():
+    import os
+    if os.getenv('TEST_REQUIRE_FAIRLEARN') == '1':
+        import fairlearn  # required in CI, missing installation is failure
+    else:
+        pytest.importorskip('fairlearn')
+    rows = parse_csv(b'external_key,score,actual_default,group_label\na,.1,0,A\nb,.2,1,A\nc,.8,0,B\nd,.9,1,B\n')
+    result = analyze(rows, config())
+    assert result['fairness_engine'] == 'Fairlearn'
+    assert result['fairness']['dp_difference'] == pytest.approx(1)
+    assert result['fairness']['eo_difference'] == pytest.approx(1)

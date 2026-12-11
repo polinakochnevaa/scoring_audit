@@ -1,6 +1,6 @@
 """Реляционная схема: восемь сущностей плана, журнал и сессии."""
 from datetime import datetime, timezone
-from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, DateTime, Numeric, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base
 
@@ -50,7 +50,7 @@ class Application(Base):
     id: Mapped[int] = mapped_column(PK, primary_key=True)
     dataset_id: Mapped[int] = mapped_column(ForeignKey('datasets.id', ondelete='CASCADE'), index=True)
     external_key: Mapped[str] = mapped_column(String(100))
-    score: Mapped[float] = mapped_column(Float)
+    score: Mapped[float] = mapped_column(Numeric(20, 12, asdecimal=False))
     decision: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     actual_default: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     group_label: Mapped[str | None] = mapped_column(String(80), nullable=True)
@@ -64,14 +64,14 @@ class Audit(Base):
     dataset_id: Mapped[int] = mapped_column(ForeignKey('datasets.id'))
     initiated_by: Mapped[int] = mapped_column(ForeignKey('users.id'))
     baseline_id: Mapped[int | None] = mapped_column(ForeignKey('audits.id'), nullable=True)
-    status: Mapped[str] = mapped_column(String(20), default='completed')
-    threshold: Mapped[float] = mapped_column(Float)
+    status: Mapped[str] = mapped_column(String(20), default='pending')
+    threshold: Mapped[float] = mapped_column(Numeric(20, 12, asdecimal=False))
     settings: Mapped[dict] = mapped_column(JSON)
     result: Mapped[dict] = mapped_column(JSON)
     title: Mapped[str] = mapped_column(String(150))
     conclusion: Mapped[str] = mapped_column(Text, default='')
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Metric(Base):
@@ -80,8 +80,8 @@ class Metric(Base):
     audit_id: Mapped[int] = mapped_column(ForeignKey('audits.id', ondelete='CASCADE'), index=True)
     metric_name: Mapped[str] = mapped_column(String(80))
     group_label: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    metric_value: Mapped[float | None] = mapped_column(Float, nullable=True)
-    reference_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    metric_value: Mapped[float | None] = mapped_column(Numeric(20, 12, asdecimal=False), nullable=True)
+    reference_value: Mapped[float | None] = mapped_column(Numeric(20, 12, asdecimal=False), nullable=True)
 
 
 class Finding(Base):
@@ -119,3 +119,9 @@ class LoginSession(Base):
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SystemSettings(Base):
+    __tablename__ = "system_settings"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    values: Mapped[dict] = mapped_column(JSON)

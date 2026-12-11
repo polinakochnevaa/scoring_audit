@@ -15,6 +15,7 @@ services:
   web:
     build: .
     environment:
+      REQUIRE_FAIRLEARN: "1"
       DATABASE_URL: postgresql+psycopg://scoring:${POSTGRES_PASSWORD}@db:5432/scoring_audit
       DEMO_PASSWORD: ${DEMO_PASSWORD:?Set DEMO_PASSWORD in .env}
     depends_on:

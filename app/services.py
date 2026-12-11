@@ -1,4 +1,5 @@
 """Операции с данными, запуск проверки и сохранение результатов."""
+import logging
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
@@ -27,28 +28,48 @@ def save_dataset(db: Session, model_id: int, filename: str, rows: list[dict], us
     return dataset
 
 
-def run_audit(db: Session, config: AuditCreate, user_id: int) -> Audit:
+def run_audit(db: Session, config: AuditCreate, user_id: int, *, publish_status: bool = False) -> Audit:
     started = now()
     dataset = get_entity(db, Dataset, config.dataset_id)
     model = get_entity(db, ScoringModel, dataset.model_id)
     baseline = get_entity(db, Audit, config.baseline_id) if config.baseline_id else None
     if baseline:
-        comparable = ('threshold', 'decision_source', 'target', 'groups', 'min_group_size')
-        if any(baseline.settings[k] != getattr(config, k) for k in comparable):
-            raise HTTPException(422, 'Базовая проверка должна иметь те же группы (и порядок), порог, источник решения, целевое событие и минимум группы')
-    apps = db.scalars(select(Application).where(Application.dataset_id == dataset.id).order_by(Application.id)).all()
-    rows = [{k: getattr(a, k) for k in ('external_key','score','decision','actual_default','group_label','features')} for a in apps]
-    try:
-        result = analyze(rows, config, model.artifact, baseline.result if baseline else None)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+        if baseline.status != 'completed':
+            raise HTTPException(422, 'Базовая проверка должна быть завершена')
+        comparable = ('threshold', 'decision_source', 'target', 'min_group_size')
+        if (any(baseline.settings[k] != getattr(config, k) for k in comparable)
+                or set(baseline.settings['groups']) != set(config.groups)):
+            raise HTTPException(422, 'Базовая проверка должна иметь те же группы, порог, источник решения, целевое событие и минимум группы')
     audit = Audit(model_id=model.id, dataset_id=dataset.id, initiated_by=user_id, baseline_id=config.baseline_id,
-                  threshold=config.threshold, settings=config.model_dump(mode='json'), result=result,
-                  title=config.title, started_at=started, finished_at=now())
+                  threshold=config.threshold, settings=config.model_dump(mode='json'), result={},
+                  title=config.title, status='pending', started_at=started)
     db.add(audit)
     db.flush()
+    if publish_status:
+        db.commit()
+    audit.status = 'running'
+    db.flush()
+    if publish_status:
+        db.commit()
+    try:
+        with db.begin_nested():
+            apps = db.scalars(select(Application).where(Application.dataset_id == dataset.id).order_by(Application.id)).all()
+            rows = [{k: getattr(a, k) for k in ('external_key','score','decision','actual_default','group_label','features')} for a in apps]
+            result = analyze(rows, config, model.artifact, baseline.result if baseline else None)
+            persist_results(db, audit, config, result)
+            audit.result = result
+            audit.status = 'completed'
+    except Exception as exc:
+        logging.getLogger(__name__).exception('Audit %s failed', audit.id)
+        audit.status = 'failed'
+        audit.result = {'error': str(exc) if isinstance(exc, ValueError) else 'Внутренняя ошибка анализа; см. журнал сервера.'}
+    audit.finished_at = now()
+    return audit
+
+
+def persist_results(db: Session, audit: Audit, config: AuditCreate, result: dict) -> None:
     references = {'roc_auc': config.min_auc, 'false_denial': config.max_false_denial,
-                  'dp_difference': config.max_dp, 'eo_difference': config.max_eo}
+                  'false_approval': config.max_false_approval, 'dp_difference': config.max_dp, 'eo_difference': config.max_eo}
     values = {**result['quality'], **result['fairness'], 'approval_rate': result['approval_rate'], 'mean_score': result['mean_score']}
     for key, value in values.items():
         if key != 'confusion':
@@ -57,6 +78,5 @@ def run_audit(db: Session, config: AuditCreate, user_id: int) -> Audit:
         for key in ('approval_rate','tpr','fpr'):
             db.add(Metric(audit_id=audit.id, metric_name=key, group_label=group['group'], metric_value=group[key]))
     for key, item in result['stability'].items():
-        db.add(Metric(audit_id=audit.id, metric_name=f'drift_{key}', metric_value=item['delta'], reference_value=config.max_drift))
+        db.add(Metric(audit_id=audit.id, metric_name=f'drift_{key}', metric_value=item['current'] if key == 'psi' else item['delta'], reference_value=config.max_psi if key == 'psi' else config.max_drift))
     db.add_all(Finding(audit_id=audit.id, **finding) for finding in result['findings'])
-    return audit

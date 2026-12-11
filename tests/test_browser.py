@@ -1,0 +1,114 @@
+"""Chromium smoke test: real DOM and JS against the FastAPI test client.
+
+The transport is bridged because some sandbox browsers block local HTTP.
+This does not test actual browser cookies, TCP, or reverse proxies.
+"""
+import base64
+import os
+import re
+import shutil
+from pathlib import Path
+import pytest
+from test_api import client, PASSWORD, HEADERS
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_browser_workflow(client):
+    pw = pytest.importorskip('playwright.sync_api')
+    if os.getenv('RUN_BROWSER_TESTS') != '1':
+        pytest.skip('RUN_BROWSER_TESTS=1 enables Chromium UI test')
+    http, _ = client
+    errors = []
+
+    def bridge(request):
+        kwargs = {'headers': HEADERS}
+        if request.get('json') is not None:
+            kwargs['json'] = request['json']
+        if request.get('form') is not None:
+            kwargs['data'] = {item['key']:item['value'] for item in request['form'] if 'value' in item}
+            kwargs['files'] = {item['key']:(item['filename'],base64.b64decode(item['bytes']),item['type']) for item in request['form'] if 'bytes' in item}
+        response = http.request(request['method'],request['path'],**kwargs)
+        return {'status':response.status_code,'body':response.text,'type':response.headers.get('content-type','text/plain')}
+
+    with pw.sync_playwright() as playwright:
+        chromium = shutil.which('chromium') or os.getenv('CHROMIUM_PATH')
+        browser = playwright.chromium.launch(executable_path=chromium, headless=True, args=['--no-sandbox','--disable-dev-shm-usage'])
+        page = browser.new_page(viewport={'width':1400,'height':1000})
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.expose_function('backendRequest',bridge)
+        html = re.sub(r'<script\b[^>]*>.*?</script>', '', http.get('/').text, flags=re.S)
+        page.set_content(html)
+        page.add_style_tag(content=http.get('/static/style.css').text)
+        page.evaluate('''() => {window.fetch = async (path,options={})=>{
+          const request={path,method:options.method || 'GET'};
+          if (options.body instanceof FormData) {
+            request.form=[];
+            for (const [key,value] of options.body.entries()) {
+              if (value instanceof File) {
+                const bytes=new Uint8Array(await value.arrayBuffer());
+                request.form.push({key,filename:value.name,type:value.type,bytes:btoa(Array.from(bytes,x=>String.fromCharCode(x)).join(''))});
+              } else request.form.push({key,value});
+            }
+          } else if (options.body) request.json=JSON.parse(options.body);
+          const reply=await backendRequest(request);
+          return new Response(reply.body,{status:reply.status,headers:{'Content-Type':reply.type}});
+        };}''')
+        for path in ['/plotly.js','/static/analysis-ui.js','/static/detail-ui.js','/static/app.js']:
+            page.add_script_tag(content=http.get(path).text)
+        page.locator('#login-form [name=email]').fill('admin@test.local')
+        page.locator('#login-form [name=password]').fill(PASSWORD)
+        page.locator('#login-form button[type=submit], #login-form button').first.click()
+        pw.expect(page.locator('#content h1')).to_have_text('Обзор')
+        page.locator('[data-page=settings]').click()
+        pw.expect(page.locator('#settings-form')).to_be_visible()
+        page.locator('#settings-form [name=threshold]').fill('0.4')
+        page.locator('#settings-form button').click()
+        pw.expect(page.locator('#notice')).to_have_text('Настройки сохранены')
+        page.locator('[data-page=models]').click()
+        page.locator('[data-action=add-model]').click()
+        page.locator('#modal-form [name=name]').fill('Browser model')
+        page.locator('#modal-form [name=version]').fill('v1')
+        page.locator('#modal-form button[type=submit]').click()
+        pw.expect(page.locator('#content')).to_contain_text('Browser model')
+        page.locator('[data-page=datasets]').click()
+        page.locator('[data-action=upload]').click()
+        page.locator('#modal-form [name=file]').set_input_files({'name':'test.csv','mimeType':'text/csv','buffer':b'external_key,score,actual_default,group_label\na,.1,0,A\nb,.2,1,A\nc,.8,0,B\nd,.9,1,B\n'})
+        page.locator('#modal-form button[type=submit]').click()
+        pw.expect(page.locator('#content')).to_contain_text('test.csv')
+        page.locator('[data-page=new]').click()
+        pw.expect(page.locator('#audit-form [name=threshold]')).to_have_value('0.4')
+        page.locator('#audit-form [name=min_group_size]').fill('2')
+        page.locator('#audit-form button').click()
+        pw.expect(page.locator('#content')).to_contain_text('Полнота анализа')
+        pw.expect(page.locator('#content')).to_contain_text('Интерпретация')
+        pw.expect(page.locator('#hist svg.main-svg').first).to_be_visible()
+        page.locator('[data-action=report]').click()
+        page.locator('#modal-form button[type=submit]').click()
+        pw.expect(page.locator('#content')).to_contain_text('Скачать HTML')
+        href=page.locator('#content a').first.get_attribute('href')
+        assert 'Профиль рисков' in http.get(href).text
+        page.locator('[data-page=audits]').click()
+        page.locator('.filters [name=status]').select_option('failed')
+        pw.expect(page.locator('#history')).to_contain_text('Нет записей')
+        page.locator('[data-page=users]').click()
+        pw.expect(page.locator('#content')).to_contain_text('admin@test.local')
+        from app.analytics.demo import demo_artifact, demo_frame
+        demo = http.post('/api/models',json={'name':'SHAP demo','version':'1','artifact':demo_artifact(1)}).json()
+        dataset = http.post('/api/datasets', data={'model_id':demo['id']},files={'file':('demo.csv',demo_frame(1,50).to_csv(index=False).encode(),'text/csv')}).json()
+        audited = http.post('/api/audits',json={'title':'SHAP demo audit','dataset_id':dataset['id'],'min_group_size':2}).json()
+        assert audited['result']['explanation']['available']
+        page.locator('[data-page=audits]').click()
+        page.locator(f'[data-action=detail][data-id="{audited["id"]}"]').click()
+        for chart in ['shap-chart','shap-summary','shap-local']:
+            pw.expect(page.locator(f'#{chart} svg.main-svg').first).to_be_visible()
+        page.locator('#logout').click()
+        pw.expect(page.locator('#login-form')).to_be_visible()
+        page.locator('#login-form [name=email]').fill('manager@test.local')
+        page.locator('#login-form [name=password]').fill(PASSWORD)
+        page.locator('#login-form button').first.click()
+        pw.expect(page.locator('#content h1')).to_have_text('Обзор')
+        pw.expect(page.locator('[data-page=new]')).to_be_hidden()
+        pw.expect(page.locator('[data-page=settings]')).to_be_hidden()
+        browser.close()
+    assert not errors, errors

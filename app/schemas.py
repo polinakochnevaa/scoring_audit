@@ -69,19 +69,24 @@ class Description(Input):
     description: str = Field(max_length=5000)
 
 
-class AuditCreate(Named):
-    dataset_id: int = Field(gt=0)
-    baseline_id: int | None = Field(default=None, gt=0)
+class AuditSettings(Input):
     threshold: float = Field(default=0.5, ge=0, le=1)
     decision_source: Literal['threshold', 'recorded'] = 'threshold'
     target: Literal['repayment', 'default'] = 'repayment'
-    groups: list[str] = Field(default_factory=list, max_length=50)
     max_dp: float = Field(default=0.15, ge=0, le=1)
     max_eo: float = Field(default=0.15, ge=0, le=1)
     min_auc: float = Field(default=0.65, ge=0, le=1)
     max_false_denial: float = Field(default=0.25, ge=0, le=1)
+    max_false_approval: float = Field(default=0.40, ge=0, le=1)
+    max_psi: float = Field(default=0.25, ge=0, le=10)
     max_drift: float = Field(default=0.10, ge=0, le=1)
     min_group_size: int = Field(default=20, ge=2, le=10000)
+
+
+class AuditCreate(Named, AuditSettings):
+    dataset_id: int = Field(gt=0)
+    baseline_id: int | None = Field(default=None, gt=0)
+    groups: list[str] = Field(default_factory=list, max_length=50)
 
 
 class AuditUpdate(Named):

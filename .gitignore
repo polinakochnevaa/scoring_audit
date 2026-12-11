@@ -6,3 +6,6 @@ __pycache__/
 .env
 .idea/
 .vscode/
+
+# generated transport for the Git history
+*.bundle

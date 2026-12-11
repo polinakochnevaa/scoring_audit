@@ -18,7 +18,7 @@ async def lifespan(app):
     yield
 
 
-app = FastAPI(title='Scoring Audit', version='1.0.0', lifespan=lifespan)
+app = FastAPI(title='Scoring Audit', version='1.1.0', lifespan=lifespan)
 app.include_router(router)
 app.mount('/static', StaticFiles(directory=ROOT/'static'), name='static')
 templates = Jinja2Templates(directory=ROOT/'templates')
