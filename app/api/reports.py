@@ -6,7 +6,7 @@ from ..db import get_db
 from ..models import Audit, Dataset, Report, ScoringModel, User
 from ..schemas import Named
 from ..services import get_entity, log
-from ..reporting import render_report
+from ..reporting import rename_report_html, render_report
 from .common import read, admin, writer, write, serialize, commit, list_entities, remove
 
 router = APIRouter()
@@ -44,13 +44,8 @@ def generate_report(id: int, body: Named, db: Session = Depends(get_db), user: U
 @router.patch('/reports/{id}', dependencies=write)
 def rename_report(id: int, body: Named, db: Session = Depends(get_db), user: User = writer):
     obj = get_entity(db,Report,id)
-    audit = get_entity(db,Audit,obj.audit_id)
-    if audit.status != "completed":
-        raise HTTPException(409, "Отчет доступен только для завершенной проверки")
-    model = get_entity(db,ScoringModel,audit.model_id)
-    dataset = get_entity(db,Dataset,audit.dataset_id)
+    obj.html = rename_report_html(obj.html, obj.title, body.title)
     obj.title = body.title
-    obj.html = render_report(audit,body.title,f'{model.name} / {model.version}',dataset.filename)
     log(db,user,'rename','reports',id)
     commit(db)
     return serialize(obj)

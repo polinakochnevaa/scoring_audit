@@ -184,8 +184,18 @@ def test_crud_and_report_snapshot(client):
     aid = audit['id']
     report = c.post(f'/api/audits/{aid}/reports',json={'title':'Initial'}).json()
     rid = report['id']
-    assert c.patch(f'/api/reports/{rid}',json={'title':'Updated report'}).status_code == 200
-    assert 'Updated report' in c.get(f'/api/reports/{rid}/download').text
+    url = f'/api/reports/{rid}'
+    generated_at = c.get(url).json()['generated_at']
+    original = c.get(f'{url}/download').text
+    assert c.patch(f'/api/audits/{aid}', json={'title':'New audit name','conclusion':'New conclusion'}).status_code == 200
+    assert c.patch(f'/api/datasets/{did}', json={'title':'New.csv'}).status_code == 200
+    renamed = c.patch(url, json={'title':'Updated <report> & "name"'})
+    assert renamed.status_code == 200
+    assert renamed.json()['generated_at'] == generated_at
+    escaped = 'Updated &lt;report&gt; &amp; &#34;name&#34;'
+    expected = original.replace('<title>Initial</title>', f'<title>{escaped}</title>', 1)
+    expected = expected.replace('<h1>Initial</h1>', f'<h1>{escaped}</h1>', 1)
+    assert c.get(f'{url}/download').text == expected
     assert c.delete(f'/api/reports/{rid}').status_code == 200
     assert c.get(f'/api/reports/{rid}').status_code == 404
     assert c.delete(f'/api/audits/{aid}').status_code == 200

@@ -1,6 +1,7 @@
 """Самодостаточный HTML-отчет с графиками и параметрами проверки."""
 from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import escape
 import plotly.graph_objects as go
 from plotly.offline import get_plotlyjs
 from .models import Audit
@@ -41,3 +42,11 @@ def render_report(audit: Audit, title: str, model_name: str, filename: str) -> s
     charts = [f.to_html(full_html=False, include_plotlyjs=False, config={'responsive': True}) for f in figures(audit.result)]
     return env.get_template('report.html').render(audit=audit, title=title, model_name=model_name, filename=filename,
                                                   result=audit.result, charts=charts, plotly=get_plotlyjs())
+
+
+def rename_report_html(html: str, old_title: str, new_title: str) -> str:
+    old, new = escape(old_title), escape(new_title)
+    head, separator, body = html.partition('</head>')
+    head = head.replace(f'<title>{old}</title>', f'<title>{new}</title>', 1)
+    body = body.replace(f'<h1>{old}</h1>', f'<h1>{new}</h1>', 1)
+    return head + separator + body

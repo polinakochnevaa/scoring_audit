@@ -7,8 +7,10 @@ import base64
 import os
 import re
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 import pytest
+from app.models import Audit
 from test_api import client, PASSWORD, HEADERS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,7 +20,7 @@ def test_browser_workflow(client):
     pw = pytest.importorskip('playwright.sync_api')
     if os.getenv('RUN_BROWSER_TESTS') != '1':
         pytest.skip('RUN_BROWSER_TESTS=1 enables Chromium UI test')
-    http, _ = client
+    http, factory = client
     errors = []
 
     def bridge(request):
@@ -34,7 +36,7 @@ def test_browser_workflow(client):
     with pw.sync_playwright() as playwright:
         chromium = shutil.which('chromium') or os.getenv('CHROMIUM_PATH')
         browser = playwright.chromium.launch(executable_path=chromium, headless=True, args=['--no-sandbox','--disable-dev-shm-usage'])
-        page = browser.new_page(viewport={'width':1400,'height':1000})
+        page = browser.new_page(viewport={'width':1400,'height':1000}, timezone_id='Europe/Moscow')
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.expose_function('backendRequest',bridge)
         html = re.sub(r'<script\b[^>]*>.*?</script>', '', http.get('/').text, flags=re.S)
@@ -98,8 +100,21 @@ def test_browser_workflow(client):
         dataset = http.post('/api/datasets', data={'model_id':demo['id']},files={'file':('demo.csv',demo_frame(1,50).to_csv(index=False).encode(),'text/csv')}).json()
         audited = http.post('/api/audits',json={'title':'SHAP demo audit','dataset_id':dataset['id'],'min_group_size':2}).json()
         assert audited['result']['explanation']['available']
+        with factory.begin() as db:
+            db.get(Audit, audited['id']).finished_at = datetime(2026, 12, 11, 21, 30, tzinfo=timezone.utc)
         page.locator('[data-page=audits]').click()
-        page.locator(f'[data-action=detail][data-id="{audited["id"]}"]').click()
+        details = page.locator(f'[data-action=detail][data-id="{audited["id"]}"]')
+        row = page.locator('#history tr').filter(has_text='SHAP demo audit')
+        pw.expect(row).to_contain_text('12.12.2026')
+        page.locator('.filters [name=from]').fill('2026-12-12')
+        page.locator('.filters [name=to]').fill('2026-12-12')
+        pw.expect(row).to_be_visible()
+        page.locator('.filters [name=from]').fill('2026-12-11')
+        page.locator('.filters [name=to]').fill('2026-12-11')
+        pw.expect(row).to_have_count(0)
+        page.locator('.filters [name=from]').fill('2026-12-12')
+        page.locator('.filters [name=to]').fill('2026-12-12')
+        details.click()
         for chart in ['shap-chart','shap-summary','shap-local']:
             pw.expect(page.locator(f'#{chart} svg.main-svg').first).to_be_visible()
         page.locator('#logout').click()

@@ -11,7 +11,15 @@ let registry = { models: [], datasets: [], audits: [] };
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = value => value == null ? '—' : Number(value).toFixed(3);
 const pct = value => value == null ? '—' : (value * 100).toFixed(1) + '%';
-const date = value => value ? new Date(value.endsWith('Z') || /[+-]\d\d:\d\d$/.test(value) ? value : value + 'Z').toLocaleString('ru-RU') : '—';
+const parseDate = value => new Date(value.endsWith('Z') || /[+-]\d\d:\d\d$/.test(value) ? value : value + 'Z');
+const date = value => value ? parseDate(value).toLocaleString('ru-RU') : '—';
+function localDateKey(value) {
+    const time = parseDate(value);
+    const year = String(time.getFullYear()).padStart(4, '0');
+    const month = String(time.getMonth() + 1).padStart(2, '0');
+    const day = String(time.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+}
 const canWrite = () => user.role !== 'manager';
 const isAdmin = () => user.role === 'admin';
 const risk = value => `<span class="risk ${esc(value)}">${esc(risks[value] || value)}</span>`;
@@ -100,7 +108,31 @@ function dashboard() {
 }
 function modelsPage() { $('content').innerHTML = head('Реестр моделей', 'Версионирование и описание проверяемых алгоритмов', canWrite() ? btn('Добавить модель', 'add-model', '', '') : '') + `<section class="panel">${table(['Название', 'Версия', 'Описание', 'Дата', 'Действия'], registry.models.map(m => [esc(m.name), esc(m.version), esc(m.description), esc(date(m.created_at)), (canWrite() ? btn('Изменить', 'edit-model', m.id) : '') + (isAdmin() ? btn('Удалить', 'delete-models', m.id, 'danger small') : '')]))}</section>`; }
 function datasetsPage() { $('content').innerHTML = head('Наборы данных', 'Обезличенные CSV и метаданные выборок', canWrite() ? btn('Загрузить CSV', 'upload', '', '') : '') + `<section class="panel"><p class="form-note">Обязательные столбцы: external_key, score (вероятность дефолта от 0 до 1). Дополнительно: decision (1 = одобрение), actual_default (1 = дефолт), group_label и числовые feature_*. Не загружайте персональные данные.</p>${table(['Файл', 'Модель', 'Строки', 'Дата', 'Действия'], registry.datasets.map(d => [esc(d.filename), esc(modelName(d.model_id)), d.row_count, esc(date(d.uploaded_at)), (canWrite() ? btn('Переименовать', 'edit-dataset', d.id) : '') + (isAdmin() ? btn('Удалить', 'delete-datasets', d.id, 'danger small') : '')]))}</section>`; }
-function auditsPage() { $('content').innerHTML = head('История проверок', 'Фильтрация результатов по модели, дате и статусу') + `<section class="panel"><div class="filters">${selectField('model', 'Модель', '<option value="">Все</option>' + options(registry.models, m => m.name + ' / ' + m.version))}${field('from', 'Дата с', '', 'date')}${field('to', 'Дата по', '', 'date')}${selectField('status', 'Статус', '<option value="">Все</option><option value="pending">Ожидает</option><option value="running">Выполняется</option><option value="completed">Завершена</option><option value="failed">Ошибка</option>')}</div><div id="history"></div></section>`; const filter = () => { const v = n => document.querySelector(`[name=${n}]`).value; $('history').innerHTML = history(registry.audits.filter(a => (!v('model') || a.model_id === Number(v('model'))) && (!v('from') || (a.finished_at || a.started_at).slice(0, 10) >= v('from')) && (!v('to') || (a.finished_at || a.started_at).slice(0, 10) <= v('to')) && (!v('status') || a.status === v('status')))); }; document.querySelectorAll('.filters input,.filters select').forEach(el => el.onchange = filter); filter(); }
+function auditsPage() {
+    $('content').innerHTML = head('История проверок', 'Фильтрация результатов по модели, дате и статусу') + `<section class="panel">
+        <div class="filters">
+            ${selectField('model', 'Модель', '<option value="">Все</option>' + options(registry.models, m => m.name + ' / ' + m.version))}
+            ${field('from', 'Дата с', '', 'date')}
+            ${field('to', 'Дата по', '', 'date')}
+            ${selectField('status', 'Статус', '<option value="">Все</option><option value="pending">Ожидает</option><option value="running">Выполняется</option><option value="completed">Завершена</option><option value="failed">Ошибка</option>')}
+        </div><div id="history"></div></section>`;
+    const filters = $('content').querySelector('.filters');
+    const value = name => filters.querySelector(`[name=${name}]`).value;
+    const filter = () => {
+        const model = value('model');
+        const from = value('from');
+        const to = value('to');
+        const status = value('status');
+        const matches = registry.audits.filter(audit => {
+            const day = localDateKey(audit.finished_at || audit.started_at);
+            return (!model || audit.model_id === Number(model)) && (!status || audit.status === status)
+                && (!from || day >= from) && (!to || day <= to);
+        });
+        $('history').innerHTML = history(matches);
+    };
+    filters.addEventListener('change', filter);
+    filter();
+}
 async function newPage() {
     if (!canWrite()) return;
     const defaults = await api('/settings');
@@ -197,7 +229,20 @@ $('content').addEventListener('click', e => { const b = e.target.closest('[data-
 } });
 $('navigation').addEventListener('click', e => { const b = e.target.closest('[data-page]'); if (b)
     navigate(b.dataset.page); });
-function showWorkspace() { $('login').hidden = true; $('workspace').hidden = false; $('identity').textContent = user.full_name + '\n' + roles[user.role]; document.querySelectorAll('[data-admin]').forEach(x => x.hidden = !isAdmin()); document.querySelectorAll('[data-write]').forEach(x => x.hidden = !canWrite()); navigate('dashboard'); }
+function showWorkspace() {
+    const fullName = String(user.full_name || '').trim();
+    const roleName = roles[user.role] || '';
+    const normalizedName = fullName.toLowerCase();
+    const nameMatchesRole = normalizedName === roleName.toLowerCase()
+        || (user.role === 'validator' && normalizedName === 'валидатор');
+
+    $('login').hidden = true;
+    $('workspace').hidden = false;
+    $('identity').textContent = nameMatchesRole ? roleName : [fullName, roleName].filter(Boolean).join('\n');
+    document.querySelectorAll('[data-admin]').forEach(x => x.hidden = !isAdmin());
+    document.querySelectorAll('[data-write]').forEach(x => x.hidden = !canWrite());
+    navigate('dashboard');
+}
 $('login-form').onsubmit = async (e) => { e.preventDefault(); const b = e.submitter; b.disabled = true; try {
     user = await api('/login', 'POST', Object.fromEntries(new FormData(e.target)));
     e.target.reset();
