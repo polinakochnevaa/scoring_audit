@@ -11,7 +11,10 @@ from .api import router
 from .db import Base, engine
 
 ROOT = Path(__file__).parent
-APP_JS_VERSION = sha256((ROOT / 'static' / 'app.js').read_bytes()).hexdigest()
+APP_JS_VERSION = sha256(b''.join(
+    (ROOT / 'static' / name).read_bytes() for name in ('app.js', 'analysis-ui.js', 'detail-ui.js')
+)).hexdigest()
+STYLE_CSS_VERSION = sha256((ROOT / 'static' / 'style.css').read_bytes()).hexdigest()
 
 
 @asynccontextmanager
@@ -31,7 +34,7 @@ def home(request: Request):
     return templates.TemplateResponse(
         request=request,
         name='index.html',
-        context={'app_js_version': APP_JS_VERSION},
+        context={'app_js_version': APP_JS_VERSION, 'style_css_version': STYLE_CSS_VERSION},
         headers={'Cache-Control': 'no-cache'},
     )
 

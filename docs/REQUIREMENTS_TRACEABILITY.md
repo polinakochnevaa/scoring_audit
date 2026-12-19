@@ -22,6 +22,6 @@
 
 ## Стек и БД
 
-Все восемь таблиц из плана сохранены, добавлены `action_logs`, `login_sessions`, `system_settings`. Числовые типы соответствуют DECIMAL/NUMERIC в PostgreSQL, идентификаторы — BIGSERIAL. Стек Python, FastAPI, Pandas, NumPy, sklearn, Fairlearn, SHAP, PostgreSQL, SQLAlchemy, HTML/CSS/JS/Jinja2, Plotly, Git/GitHub Actions и pytest представлен в проекте. Git-история приложена в bundle. Публикация в GitHub не выполнялась.
+Все восемь таблиц из плана сохранены, добавлены `action_logs`, `login_sessions`, `system_settings`. Числовые типы соответствуют DECIMAL/NUMERIC в PostgreSQL, идентификаторы — BIGSERIAL. Стек Python, FastAPI, Pandas, NumPy, scikit-learn, Fairlearn, SHAP, PostgreSQL, SQLAlchemy, HTML/CSS/JS/Jinja2, Plotly, Git/GitHub Actions и pytest представлен в проекте. История версий хранится в [репозитории проекта](https://github.com/polinakochnevaa/scoring_audit).
 
-Локальные испытания в SQLite и PostgreSQL 17 со включённым Fairlearn описаны в [протоколе](TEST_RESULTS.md). Сценарий демонстрации есть в README, [презентация](defense.pptx) рассчитана на защиту за 5–7 минут.
+Повторные испытания в SQLite и PostgreSQL 16 со включённым Fairlearn описаны в [протоколе](TEST_RESULTS.md). Сценарий живой демонстрации приведён в разделе 6 файла [README](../README.md).

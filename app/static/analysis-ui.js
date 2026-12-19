@@ -26,7 +26,7 @@ function numberField(name,label,value,min=0,max=1,step=.01) {
     return field(name,label,value,'number',`required min="${min}" max="${max}" step="${step}"`);
 }
 const settingFields = [
-    ['threshold','Порог вероятности дефолта'],['max_dp','Максимум DP difference'],['max_eo','Максимум EO difference'],
+    ['threshold','Порог вероятности дефолта'],['max_dp','Максимум разницы одобрений (DP)'],['max_eo','Максимум разницы ошибок (EO)'],
     ['min_auc','Минимум ROC-AUC'],['max_false_denial','Максимум ложных отказов'],['max_false_approval','Максимум ошибочных одобрений'],
     ['max_drift','Максимум абсолютного дрейфа'],['max_psi','Максимум PSI',0,10],['min_group_size','Минимум решений в группе',2,10000,1]
 ];
@@ -45,9 +45,12 @@ async function settingsPage() {
         catch (error) { notice(error.message); }
     };
 }
+function featureLabel(key) {
+    return {feature_debt_ratio:'Долговая нагрузка',feature_income_index:'Индекс дохода',feature_history_index:'Индекс кредитной истории'}[key] || key;
+}
 function drawShapDetails(explanation) {
     if (!explanation.summary || !explanation.local) return;
-    plot('shap-summary', explanation.summary.map(item => ({type:'box', orientation:'h', x:item.values, name:item.feature, boxpoints:'all', jitter:.4, pointpos:0, marker:{size:3}})), 'Распределение знаковых вкладов SHAP (до 150 строк)', {margin:{l:165,r:20,t:50,b:50},showlegend:false,xaxis:{title:'log-odds дефолта'}});
+    plot('shap-summary', explanation.summary.map(item => ({type:'box', orientation:'h', x:item.values, name:featureLabel(item.feature), boxpoints:'all', jitter:.4, pointpos:0, marker:{size:3}})), 'Распределение вкладов SHAP', {margin:{l:20,r:20,t:50,b:50},showlegend:false,xaxis:{title:'log-odds дефолта'},yaxis:{automargin:true,autorange:'reversed'}});
     const local = explanation.local;
-    plot('shap-local',[{type:'waterfall', x:['База',...local.contributions.map(x=>x.feature),'Прогноз'], y:[explanation.base_value,...local.contributions.map(x=>x.value),0], measure:['absolute',...local.contributions.map(()=> 'relative'),'total']}], `Локальное объяснение: ${local.external_key} · риск ${pct(local.score)}`, {margin:{l:65,r:20,t:50,b:100},yaxis:{title:'log-odds дефолта'}});
+    plot('shap-local',[{type:'waterfall', x:['База',...local.contributions.map(x=>featureLabel(x.feature)),'Прогноз'], y:[explanation.base_value,...local.contributions.map(x=>x.value),0], measure:['absolute',...local.contributions.map(()=> 'relative'),'total'],increasing:{marker:{color:'#a54e5d'}},decreasing:{marker:{color:'#447a67'}},totals:{marker:{color:'#80506c'}}}], `Заявка ${local.external_key} · риск ${pct(local.score)}`, {margin:{l:65,r:20,t:50,b:65},xaxis:{automargin:true},yaxis:{title:'log-odds дефолта'}});
 }

@@ -9,8 +9,8 @@ function overviewSection(audit) {
     return `<section class="panel">
         <h2>Диагностическая оценка ${risk(r.risk)}</h2>
         <p>Полнота анализа: <strong>${esc(completeness[r.completeness] || 'Не определена')}</strong></p>
-        ${profileTable(r)}
         ${cards([['Заявки',r.n],['ROC-AUC',fmt(q.roc_auc)],['Одобрения',pct(r.approval_rate)],['Ложные отказы',pct(q.false_denial)]])}
+        ${profileTable(r)}
         <p class="form-note">Известные исходы: ${r.coverage.outcomes}/${r.n}; известные решения: ${r.coverage.decisions}/${r.n}; совместное покрытие: ${r.coverage.joint}/${r.n}; групповые метки: ${r.coverage.groups}/${r.n}. Движок: ${esc(r.fairness_engine)}.</p>
         <p>Целевое событие: ${target}; порог: ${audit.threshold}; источник: ${source}.</p>
     </section>`;
@@ -33,9 +33,11 @@ function groupSection(result) {
 }
 function stabilitySection(audit) {
     const result = audit.result;
+    const baseline = registry.audits.find(item => item.id === audit.baseline_id);
     const rows = Object.entries(result.stability).map(([key,value]) => [esc(names[key] || key),fmt(value.previous),fmt(value.current),fmt(value.delta),`≤ ${fmt(key === 'psi' ? audit.settings.max_psi : audit.settings.max_drift)}`]);
     const warnings = (result.comparison_warnings || []).map(w => `<p class="form-note">${esc(w)}</p>`).join('');
     return `<section class="panel"><h2>Устойчивость</h2>
+        ${baseline ? `<p>Базовая проверка — ${esc(baseline.title)}</p>` : ''}
         ${rows.length ? table(['Метрика','База','Текущая','Δ','Контроль'],rows) : 'Базовая проверка не выбрана.'}
         <p class="form-note">PSI показывает изменение распределения вероятности дефолта; 0 означает совпадение. Для PSI используется контрольное значение, а не дельта; для остальных — абсолютная дельта.</p>${warnings}
     </section>`;
@@ -48,10 +50,21 @@ function explanationSection(explanation) {
 }
 function findingsSection(audit) {
     const r = audit.result;
-    const findings = r.findings.map(f => `<div class="finding ${esc(f.severity)}"><strong>${esc(f.criterion)} · ${esc(risks[f.severity])}</strong><p>${esc(f.description)}</p><p>${esc(f.recommendation)}</p></div>`).join('');
+    const drift = r.findings.filter(f => f.criterion.startsWith('Дрейф '));
+    const findings = r.findings.filter(f => !f.criterion.startsWith('Дрейф ')).map(f => {
+        const label = {'Demographic parity': names.dp_difference, 'Equalized odds': names.eo_difference}[f.criterion] || f.criterion;
+        return `<div class="finding ${esc(f.severity)}"><strong>${esc(label)}</strong>${risk(f.severity)}<p>${esc(f.description)}</p><p>${esc(f.recommendation)}</p></div>`;
+    }).join('');
+    const driftTable = drift.length ? `<h3>Изменения относительно базовой проверки</h3>
+        ${table(['Показатель', 'Риск', 'Превышение'],drift.map(f => {
+            const key = f.criterion.slice('Дрейф '.length);
+            return [esc(names[key] || key), risk(f.severity), esc(f.description)];
+        }))}<p class="form-note">${esc([...new Set(drift.map(f => f.recommendation))].join(' '))}</p>` : '';
+    const limits = r.limits.filter(limit => Object.keys(r.stability).length || !limit.startsWith('Дрейф '))
+        .map(limit => limit.replace(/^Дрейф (\w+)/, (_, key) => `Изменение показателя «${names[key] || key}»`));
     return `<section class="panel"><h2>Выявленные риски и рекомендации</h2>
-        ${findings || 'Превышения рассчитанных порогов не обнаружены.'}
-        <h3>Ограничения интерпретации</h3><ul class="limits">${r.limits.map(l => `<li>${esc(l)}</li>`).join('')}</ul>
+        ${findings}${driftTable}${r.findings.length ? '' : '<p>Превышения рассчитанных порогов не обнаружены.</p>'}
+        <h3>Ограничения интерпретации</h3><ul class="limits">${limits.map(l => `<li>${esc(l)}</li>`).join('')}</ul>
         <h3>Заключение валидатора</h3><p>${esc(audit.conclusion || 'Не заполнено')}</p>
     </section>`;
 }
@@ -61,7 +74,7 @@ function drawAuditCharts(result) {
     plot('groups-chart',traces,'Сравнение групп',{barmode:'group',yaxis:{range:[0,1]}});
     if (result.explanation.available) {
         const importance = result.explanation.importance;
-        plot('shap-chart',[{type:'bar',orientation:'h',x:importance.map(x=>x.value),y:importance.map(x=>x.feature)}],'Среднее |SHAP|',{margin:{l:165,r:20,t:45,b:50}});
+        plot('shap-chart',[{type:'bar',orientation:'h',x:importance.map(x=>x.value),y:importance.map(x=>featureLabel(x.feature))}],'Средний абсолютный вклад SHAP',{margin:{l:20,r:20,t:45,b:50},yaxis:{automargin:true,autorange:'reversed'}});
         drawShapDetails(result.explanation);
     }
 }
@@ -74,7 +87,7 @@ async function detail(id) {
         $('content').innerHTML = head(audit.title,statuses[audit.status],btn('Назад','audits')+btn('Обновить','detail',id)) + `<section class="panel"><h2>${esc(statuses[audit.status])}</h2><p>${esc(audit.result.error || 'Проверка еще не завершена.')}</p></section>`;
         return;
     }
-    const actions = btn('Назад','audits') + btn('Сформировать отчет','report',id,'') + (['admin','validator'].includes(user.role) ? btn('Заключение','conclusion',id) : '');
+    const actions = btn('К проверкам','audits','','back-action') + btn('Сформировать отчет','report',id,'') + (['admin','validator'].includes(user.role) ? btn('Заключение','conclusion',id) : '');
     const chartPanels = '<div class="chart-grid"><section class="panel"><div id="hist" class="chart"></div></section><section class="panel"><div id="groups-chart" class="chart"></div></section></div>';
     $('content').innerHTML = head(audit.title,`${modelName(audit.model_id)} · ${datasetName(audit.dataset_id)} · ${date(audit.finished_at)}`,actions)
         + overviewSection(audit) + chartPanels + qualitySection(audit) + groupSection(audit.result)
