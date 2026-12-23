@@ -1,8 +1,10 @@
+# при отправке изменений и создании запроса на слияние запускаем проверки проекта
 name: Tests
 on: [push, pull_request]
 jobs:
   integration:
     runs-on: ubuntu-latest
+    # один набор тестов выполняется отдельно с SQLite и PostgreSQL
     strategy:
       matrix:
         database: [sqlite, postgres]
@@ -17,6 +19,7 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U scoring -d scoring_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
+    # в варианте с SQLite оставляем адрес тестового сервера пустым
     env:
       TEST_REQUIRE_FAIRLEARN: '1'
       TEST_DATABASE_URL: ${{ matrix.database == 'postgres' && 'postgresql+psycopg://scoring:local_test_password@localhost:5432/scoring_test' || '' }}
@@ -27,6 +30,7 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
+      # проверку интерфейса в Chromium выполняем один раз в задании с SQLite
       - if: matrix.database == 'sqlite'
         run: |
           pip install playwright

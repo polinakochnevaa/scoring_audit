@@ -1,9 +1,12 @@
 <!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Scoring Audit — оценка токсичности скоринга</title><link rel="stylesheet" href="/static/style.css?v={{ style_css_version }}"><script defer src="/plotly.js"></script><script defer src="/static/analysis-ui.js?v={{ app_js_version }}"></script><script defer src="/static/detail-ui.js?v={{ app_js_version }}"></script><script defer src="/static/app.js?v={{ app_js_version }}"></script></head><body>
+{# пока сервер не подтвердил сессию, пользователю доступна форма входа -#}
 <section id="login" class="login">
     <div class="login-panel">
         <div class="login-intro"><h1>Scoring Audit</h1><p>Система оценки рисков кредитного скоринга МФО</p></div>
         <form id="login-form" class="login-form"><h2>Вход в систему</h2><label>Email<input name="email" type="email" required autocomplete="username"></label><label>Пароль<input name="password" type="password" required autocomplete="current-password"></label><button type="submit">Войти</button><p id="login-error" class="error" role="alert"></p></form>
     </div>
 </section>
+{# после входа скрипт выбирает пункты меню по роли и подставляет текущий раздел в content -#}
 <div id="workspace" hidden><aside><div class="brand">Scoring Audit</div><nav id="navigation" aria-label="Разделы системы"><button data-page="dashboard">Обзор</button><button data-page="models">Модели скоринга</button><button data-page="datasets">Наборы данных</button><button data-page="audits">История проверок</button><button data-page="new" data-write>Новая проверка</button><button data-page="reports">Отчеты</button><button data-page="users" data-admin>Пользователи</button><button data-page="settings" data-admin>Настройки проверок</button><button data-page="logs" data-admin>Журнал действий</button></nav><div class="aside-foot"><p id="identity"></p><button id="logout" class="secondary">Выйти</button></div></aside><main><div id="notice" role="alert" hidden></div><div id="content"></div></main></div>
+{# при открытии диалога скрипт подставляет поля и обработчик выбранного действия -#}
 <dialog id="modal"><form id="modal-form"><h2 id="modal-title"></h2><div id="modal-fields"></div><div class="actions"><button type="submit">Сохранить</button><button type="button" class="secondary" id="modal-cancel">Отмена</button></div><p id="modal-error" class="error" role="alert"></p></form></dialog></body></html>

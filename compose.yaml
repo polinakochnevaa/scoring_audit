@@ -1,10 +1,12 @@
 services:
+  # база PostgreSQL доступна веб-приложению по имени сервиса db
   db:
     image: postgres:16
     environment:
       POSTGRES_DB: scoring_audit
       POSTGRES_USER: scoring
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    # именованный том сохраняет данные между пересозданиями контейнера
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -18,9 +20,11 @@ services:
       REQUIRE_FAIRLEARN: "1"
       DATABASE_URL: postgresql+psycopg://scoring:${POSTGRES_PASSWORD}@db:5432/scoring_audit
       DEMO_PASSWORD: ${DEMO_PASSWORD:?Set DEMO_PASSWORD in .env}
+    # запускаем веб-приложение после того, как база начнёт принимать подключения
     depends_on:
       db:
         condition: service_healthy
+    # порт приложения доступен только на этом компьютере
     ports:
       - '127.0.0.1:8000:8000'
 volumes:

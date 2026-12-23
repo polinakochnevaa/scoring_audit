@@ -1,3 +1,4 @@
+# локальное окружение, кеши, база и настройки редакторов остаются на компьютере
 .venv/
 __pycache__/
 .pytest_cache/
@@ -7,5 +8,5 @@ __pycache__/
 .idea/
 .vscode/
 
-# generated transport for the Git history
+# архивы истории Git храним отдельно от исходного кода
 *.bundle
